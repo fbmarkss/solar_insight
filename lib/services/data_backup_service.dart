@@ -1,10 +1,8 @@
 // Caminho: lib/services/data_backup_service.dart
-// Status: 100% COMPLETO | Universal (Mobile e Web) | Fila, Multi-tenancy, Backup JSON Integral com Campos de IA, CSV com Saldo, Histórico de Rateio e Nova UC.
-// Versão: V3.1
-// - CSV de lançamentos: adicionadas colunas novas no final (Ponta, Fora Ponta, Reservado, TE/TUSD, Iluminação, Multa Reativo, Créditos de Terceiros, Saldo Anterior)
-// - JSON: adicionadas TODAS as chaves que faltavam (saldoAnteriorFatura, creditosRecebidosDeTerceiros e campos IA que não estavam no backup)
-// - Versão do JSON: '1.5' → '1.6'
-// - Leitura TOLERANTE: backups antigos continuam funcionando
+// Status: 100% COMPLETO | Universal (Mobile e Web) | Backup JSON/CSV com tipoLigacao.
+// Versão: V3.2
+// - ADICIONADO: tipoLigacao na exportação e importação de Usinas (CSV coluna 12 e JSON).
+// - Leitura TOLERANTE: backups antigos continuam funcionando (fallback para ligacaoTrifasica).
 
 import 'dart:convert';
 import 'dart:io';
@@ -21,9 +19,10 @@ import '../models/usina.dart';
 import '../models/lancamento.dart';
 import 'sync_queue_service.dart';
 
+typedef MapaTexto = Map<String, String>;
+
 class DataBackupService {
-  // --- HELPER: Busca o contexto da empresa do utilizador logado ---
-  static Future<Map<String, String>?> _getUserContext() async {
+  static Future<MapaTexto?> _getUserContext() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return null;
 
@@ -39,7 +38,6 @@ class DataBackupService {
     }
   }
 
-  // --- HELPER MÁGICO: Lê ficheiros quer na Web (Bytes) quer no Mobile (Path) ---
   static Future<String> _lerConteudoArquivo(FilePickerResult result) async {
     if (kIsWeb) {
       return utf8.decode(result.files.single.bytes!);
@@ -70,6 +68,7 @@ class DataBackupService {
       "Painel_Pot_W",
       "Painel_Qtd",
       "Nova_UC",
+      "Tipo_Ligacao", // ★ V3.2 (Coluna 12)
     ]);
 
     for (var u in boxUsinas.values.where((u) => !u.isDeletado)) {
@@ -98,6 +97,7 @@ class DataBackupService {
         panPot > 0 ? panPot.toString().replaceAll('.', ',') : "",
         panQtd > 0 ? panQtd : "",
         u.novaUcConcessionaria ?? "",
+        u.tipoLigacao, // ★ V3.2
       ]);
     }
 
@@ -189,6 +189,9 @@ class DataBackupService {
           nome: row[1].toString().trim(),
           concessionaria: row[2].toString().trim(),
           tipo: row[3].toString().trim(),
+          tipoLigacao: row.length >= 13 && row[12].toString().trim().isNotEmpty
+              ? row[12].toString().trim()
+              : ligacaoTrifasica, // ★ V3.2
           ativa: row[4].toString().trim().toUpperCase() == "SIM",
           inversores: inversoresIniciais,
           paineis: paineisIniciais,
@@ -220,10 +223,7 @@ class DataBackupService {
     final boxLancamentos = Hive.box<LancamentoMensal>('lancamentos');
 
     List<List<dynamic>> rows = [];
-    // ★ V3.1 — Colunas novas adicionadas NO FINAL (índices 11+)
-    // Mantém compatibilidade com backups antigos (que só tinham até índice 10).
     rows.add([
-      // ── Colunas originais (0-10) ───────────────────────────────────────
       "ID_UC",
       "Nome da Usina",
       "Data Ref",
@@ -235,25 +235,24 @@ class DataBackupService {
       "Demanda",
       "Leitura Inversor",
       "Saldo Acumulado",
-      // ── Colunas NOVAS (11+) ────────────────────────────────────────────
-      "Credito_Recebido_Terceiros", // 11
-      "Saldo_Anterior_Fatura", // 12
-      "Consumo_Ponta", // 13
-      "Consumo_ForaPonta", // 14
-      "Consumo_Reservado", // 15
-      "Injetada_Ponta", // 16
-      "Injetada_ForaPonta", // 17
-      "Injetada_Reservada", // 18
-      "Grupo_Tarifario", // 19
-      "Modalidade_Tarifaria", // 20
-      "Tarifa_TE_Unica", // 21
-      "Tarifa_TUSD_Unica", // 22
-      "Tarifa_TE_Ponta", // 23
-      "Tarifa_TUSD_Ponta", // 24
-      "Tarifa_TE_ForaPonta", // 25
-      "Tarifa_TUSD_ForaPonta", // 26
-      "Custo_Iluminacao_Publica", // 27
-      "Multa_Reativo", // 28
+      "Credito_Recebido_Terceiros",
+      "Saldo_Anterior_Fatura",
+      "Consumo_Ponta",
+      "Consumo_ForaPonta",
+      "Consumo_Reservado",
+      "Injetada_Ponta",
+      "Injetada_ForaPonta",
+      "Injetada_Reservada",
+      "Grupo_Tarifario",
+      "Modalidade_Tarifaria",
+      "Tarifa_TE_Unica",
+      "Tarifa_TUSD_Unica",
+      "Tarifa_TE_Ponta",
+      "Tarifa_TUSD_Ponta",
+      "Tarifa_TE_ForaPonta",
+      "Tarifa_TUSD_ForaPonta",
+      "Custo_Iluminacao_Publica",
+      "Multa_Reativo",
     ]);
 
     final lancamentos = boxLancamentos.values
@@ -268,7 +267,6 @@ class DataBackupService {
       } catch (_) {}
 
       rows.add([
-        // ── Colunas originais ──────────────────────────────────────────
         l.usinaId,
         nomeUsina,
         DateFormat('dd/MM/yyyy').format(l.dataReferencia),
@@ -280,7 +278,6 @@ class DataBackupService {
         l.custoDemandaR.toString().replaceAll('.', ','),
         (l.leituraInversor ?? 0.0).toString().replaceAll('.', ','),
         (l.saldoInformadoNaFatura ?? 0.0).toString().replaceAll('.', ','),
-        // ── Colunas NOVAS (V3.1) ───────────────────────────────────────
         (l.creditosRecebidosDeTerceiros ?? 0.0).toString().replaceAll('.', ','),
         (l.saldoAnteriorFatura ?? 0.0).toString().replaceAll('.', ','),
         (l.consumoPonta ?? 0.0).toString().replaceAll('.', ','),
@@ -365,12 +362,9 @@ class DataBackupService {
         );
 
         if (!jaExiste) {
-          // ★ V3.1 — Leitura TOLERANTE das colunas novas
-          // Backups antigos (com menos colunas) não quebram: usa default 0.0/null
           final novoLanc = LancamentoMensal(
             usinaId: idUc,
             dataReferencia: dataRef,
-            // ── Originais ────────────────────────────────────────────
             geracaoTotalKwh: _parseDouble(row[3]),
             energiaInjetadaKwh: _parseDouble(row[4]),
             energiaConsumidaRedeKwh: _parseDouble(row[5]),
@@ -381,7 +375,6 @@ class DataBackupService {
             saldoInformadoNaFatura: row.length > 10
                 ? _parseDouble(row[10])
                 : 0.0,
-            // ── Novas (V3.1) ─────────────────────────────────────────
             creditosRecebidosDeTerceiros: row.length > 11
                 ? _parseDouble(row[11])
                 : null,
@@ -410,7 +403,6 @@ class DataBackupService {
                 ? _parseDouble(row[27])
                 : null,
             multaReativo: row.length > 28 ? _parseDouble(row[28]) : null,
-            // ── Metadados ────────────────────────────────────────────
             tenantId: userCtx['empresaId'],
             criadoPor: userCtx['uid'],
             ultimaModificacao: agora,
@@ -441,6 +433,7 @@ class DataBackupService {
             'nome': u.nome,
             'concessionaria': u.concessionaria,
             'tipo': u.tipo,
+            'tipoLigacao': u.tipoLigacao, // ★ V3.2
             'ativa': u.ativa,
             'novaUcConcessionaria': u.novaUcConcessionaria,
             'inversores': u.inversores
@@ -485,7 +478,6 @@ class DataBackupService {
         )
         .toList();
 
-    // ★ V3.1 — JSON agora exporta TODOS os campos do LancamentoMensal
     final lancamentosMap = boxLancamentos.values
         .where((l) => !l.isDeletado)
         .map(
@@ -500,7 +492,6 @@ class DataBackupService {
             'custoDemandaR': l.custoDemandaR,
             'leituraInversor': l.leituraInversor,
             'observacao': l.observacao,
-            // Campos IA / tarifas
             'grupoTarifario': l.grupoTarifario,
             'modalidadeTarifaria': l.modalidadeTarifaria,
             'tarifaTeUnica': l.tarifaTeUnica,
@@ -512,10 +503,8 @@ class DataBackupService {
             'custoIluminacaoPublica': l.custoIluminacaoPublica,
             'multaReativo': l.multaReativo,
             'saldoInformadoNaFatura': l.saldoInformadoNaFatura,
-            // ★ NOVOS (V3.1) — antes eram perdidos no backup
             'saldoAnteriorFatura': l.saldoAnteriorFatura,
             'creditosRecebidosDeTerceiros': l.creditosRecebidosDeTerceiros,
-            // Consumos detalhados (ponta/fora/reservado)
             'consumoPonta': l.consumoPonta,
             'consumoForaPonta': l.consumoForaPonta,
             'consumoReservado': l.consumoReservado,
@@ -527,7 +516,7 @@ class DataBackupService {
         .toList();
 
     final backupData = {
-      'versao': '1.6', // ★ V3.1 — subiu de 1.5 para 1.6
+      'versao': '1.7', // ★ V3.2 — subiu de 1.6 para 1.7
       'dataBackup': DateTime.now().toIso8601String(),
       'usinas': usinasMap,
       'lancamentos': lancamentosMap,
@@ -572,7 +561,6 @@ class DataBackupService {
     final boxUsinas = Hive.box<Usina>('usinas');
     final boxLancamentos = Hive.box<LancamentoMensal>('lancamentos');
 
-    // 1. Limpa dados locais via Soft Delete
     for (var key in boxUsinas.keys) {
       final u = boxUsinas.get(key);
       if (u != null && !u.isDeletado) {
@@ -593,7 +581,6 @@ class DataBackupService {
       }
     }
 
-    // 2. Insere dados do JSON
     int countUsinas = 0;
     int countLancamentos = 0;
 
@@ -663,6 +650,8 @@ class DataBackupService {
           nome: uMap['nome'],
           concessionaria: uMap['concessionaria'],
           tipo: uMap['tipo'],
+          tipoLigacao:
+              uMap['tipoLigacao'] as String? ?? ligacaoTrifasica, // ★ V3.2
           ativa: uMap['ativa'],
           inversores: invList,
           paineis: panList,
@@ -681,7 +670,6 @@ class DataBackupService {
 
     if (data['lancamentos'] != null) {
       for (var lMap in data['lancamentos']) {
-        // ★ V3.1 — Leitura TOLERANTE: backups antigos (v1.5) não têm as chaves novas
         final novo = LancamentoMensal(
           usinaId: lMap['usinaId'],
           dataReferencia: DateTime.parse(lMap['dataReferencia']),
@@ -708,19 +696,16 @@ class DataBackupService {
           multaReativo: (lMap['multaReativo'] as num?)?.toDouble(),
           saldoInformadoNaFatura: (lMap['saldoInformadoNaFatura'] as num?)
               ?.toDouble(),
-          // ★ NOVOS (V3.1) — leitura tolerante
           saldoAnteriorFatura: (lMap['saldoAnteriorFatura'] as num?)
               ?.toDouble(),
           creditosRecebidosDeTerceiros:
               (lMap['creditosRecebidosDeTerceiros'] as num?)?.toDouble(),
-          // Consumos detalhados
           consumoPonta: (lMap['consumoPonta'] as num?)?.toDouble(),
           consumoForaPonta: (lMap['consumoForaPonta'] as num?)?.toDouble(),
           consumoReservado: (lMap['consumoReservado'] as num?)?.toDouble(),
           injetadaPonta: (lMap['injetadaPonta'] as num?)?.toDouble(),
           injetadaForaPonta: (lMap['injetadaForaPonta'] as num?)?.toDouble(),
           injetadaReservada: (lMap['injetadaReservada'] as num?)?.toDouble(),
-          // Metadados
           tenantId: userCtx['empresaId'],
           criadoPor: userCtx['uid'],
           ultimaModificacao: agora,
@@ -733,10 +718,6 @@ class DataBackupService {
 
     return "Backup Restaurado! $countUsinas Usinas e $countLancamentos Faturas inseridas e enviadas para sync.";
   }
-
-  // ===========================================================================
-  // --- HELPERS (CONVERSORES) ---
-  // ===========================================================================
 
   static double _parseDouble(dynamic value) {
     if (value == null || value.toString().trim().isEmpty) return 0.0;

@@ -545,7 +545,7 @@ class _UsinasListScreenState extends State<UsinasListScreen> {
                           ),
                           const SizedBox(height: 4),
                           // ✅ USO DO NOVO WIDGET DE UC
-                          _buildUcDisplay(usina, Colors.blueGrey.shade400!),
+                          _buildUcDisplay(usina, Colors.blueGrey.shade400),
                         ],
                       ),
                     ),

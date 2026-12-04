@@ -1,8 +1,8 @@
 // Caminho: lib/screens/auditoria_individual_screen.dart
 // Descrição: Tela de Auditoria Anual unificada ao Motor Central (DTO ProcessamentoCiclo).
-// Versão: V4.0
-// - ATUALIZADO: Agregação e cálculos mensais baseados em CalculadoraEnergetica.analisarCiclo.
-// - MANTIDO: Gráficos de balanço, custo evitado, fluxo de créditos e exportação de PDF.
+// Versão: V4.3 — PADRÃO VISUAL UNIFICADO PARA TODOS OS CENÁRIOS
+// - ATUALIZADO: Todas as unidades (Geradora pura, Geradora com rateio, Beneficiária pura e Beneficiária com injeção)
+//               seguem o mesmo padrão limpo com divisórias verticais, Variação de Saldo e Barra de Fluxo do Ciclo.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -91,13 +91,12 @@ class AuditoriaIndividualScreen extends StatelessWidget {
             lancamentos,
           );
 
-          Map<String, Map<String, dynamic>> dadosMensais = {};
+          Map<String, MapaDinamico> dadosMensais = {};
 
           for (int i = 0; i < lancamentos.length; i++) {
             var l = lancamentos[i];
             var anterior = (i > 0) ? lancamentos[i - 1] : null;
 
-            // ★ INTEGRAÇÃO COM O MOTOR CENTRAL (DTO)
             ProcessamentoCiclo ciclo = CalculadoraEnergetica.analisarCiclo(
               usina,
               l,
@@ -140,8 +139,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
             dadosMensais[key]!['custoProjetado'] += custoProjetado;
           }
 
-          List<Map<String, dynamic>> graficoOrdenado = dadosMensais.values
-              .toList();
+          List<MapaDinamico> graficoOrdenado = dadosMensais.values.toList();
           graficoOrdenado.sort(
             (a, b) => (a['date'] as DateTime).compareTo(b['date']),
           );
@@ -193,9 +191,12 @@ class AuditoriaIndividualScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              ...lancamentos.reversed.map(
-                (l) => _buildMesAuditoriaCard(l, usina),
-              ),
+              for (int i = lancamentos.length - 1; i >= 0; i--)
+                _buildMesAuditoriaCard(
+                  lancamentos[i],
+                  usina,
+                  anterior: i > 0 ? lancamentos[i - 1] : null,
+                ),
               const SizedBox(height: 40),
             ],
           );
@@ -305,7 +306,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
               totalRealRecebido += faturaFilhaMesmoMes.energiaInjetadaKwh;
             }
           } catch (e) {
-            debugPrint('[V3.2] Sem fatura da filha no mesmo mês: $e');
+            debugPrint('[V4.3] Sem fatura da filha no mesmo mês: $e');
           }
 
           totalTeoricoCalculado +=
@@ -369,7 +370,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
                   usina.id,
                 );
           } catch (e) {
-            debugPrint('[V3.2] Mãe sem fatura no mês: $e');
+            debugPrint('[V4.3] Mãe sem fatura no mês: $e');
           }
         }
 
@@ -519,12 +520,39 @@ class AuditoriaIndividualScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildMesAuditoriaCard(LancamentoMensal l, Usina usina) {
+  Widget _buildMesAuditoriaCard(
+    LancamentoMensal l,
+    Usina usina, {
+    LancamentoMensal? anterior,
+  }) {
     final numero = NumberFormat.decimalPattern('pt_BR');
     final moeda = NumberFormat.currency(locale: 'pt_BR', symbol: 'R\$');
 
-    // Usa o motor central para pegar o laudo unificado do mês
-    ProcessamentoCiclo ciclo = CalculadoraEnergetica.analisarCiclo(usina, l);
+    ProcessamentoCiclo ciclo = CalculadoraEnergetica.analisarCiclo(
+      usina,
+      l,
+      anterior: anterior,
+    );
+
+    bool temGeracaoInversor = usina.isGeradora && ciclo.geracaoTotal > 0;
+
+    // Monta descrição transparente dos créditos no ciclo para TODOS os cenários
+    List<String> partesBarra = [];
+    if (ciclo.injetadoNaRede > 0) {
+      partesBarra.add("Injeção: ${numero.format(ciclo.injetadoNaRede)}");
+    }
+    if (ciclo.recebidoDeTerceiros > 0) {
+      partesBarra.add("Recebido: ${numero.format(ciclo.recebidoDeTerceiros)}");
+    }
+    if (temGeracaoInversor && ciclo.creditoUtilizadoNaFatura > 0) {
+      partesBarra.add(
+        "Crédito Usado: ${numero.format(ciclo.creditoUtilizadoNaFatura)}",
+      );
+    }
+
+    String detalheBarra = partesBarra.isNotEmpty
+        ? " (${partesBarra.join(' • ')})"
+        : "";
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -564,53 +592,63 @@ class AuditoriaIndividualScreen extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _buildMiniStat(
-                  usina.isGeradora ? "Geração Total" : "Consumo Total",
-                  "${numero.format(usina.isGeradora ? ciclo.geracaoTotal : ciclo.consumoRealLocal)} kWh",
+                Expanded(
+                  child: _buildMiniStat(
+                    temGeracaoInversor ? "Geração Total" : "Consumo Total",
+                    "${numero.format(temGeracaoInversor ? ciclo.geracaoTotal : ciclo.consumoRealLocal)} kWh",
+                  ),
                 ),
-                const Icon(Icons.remove, size: 14, color: Colors.grey),
-                _buildMiniStat(
-                  usina.isGeradora ? "Consumo Local" : "Crédito Usado",
-                  "${numero.format(usina.isGeradora ? ciclo.consumoRealLocal : (ciclo.totalCreditosDisponiveisNoMes > ciclo.consumoRealLocal ? ciclo.consumoRealLocal : ciclo.totalCreditosDisponiveisNoMes))} kWh",
+                Container(height: 24, width: 1, color: Colors.grey.shade200),
+                Expanded(
+                  child: _buildMiniStat(
+                    temGeracaoInversor ? "Consumo Local" : "Crédito Usado",
+                    "${numero.format(temGeracaoInversor ? ciclo.consumoRealLocal : ciclo.creditoUtilizadoNaFatura)} kWh",
+                  ),
                 ),
-                const Icon(Icons.drag_handle, size: 14, color: Colors.grey),
-                _buildMiniStat(
-                  usina.isGeradora ? "Exportado" : "Sobrou/Faltou",
-                  "${numero.format(usina.isGeradora ? ciclo.injetadoNaRede : ciclo.sobraFisicaDoMes)} kWh",
-                  color: (usina.isGeradora || ciclo.sobraFisicaDoMes >= 0)
-                      ? Colors.green
-                      : Colors.red,
+                Container(height: 24, width: 1, color: Colors.grey.shade200),
+                Expanded(
+                  child: _buildMiniStat(
+                    "Variação Saldo",
+                    "${ciclo.variacaoRealSaldo > 0 ? '+' : ''}${numero.format(ciclo.variacaoRealSaldo)} kWh",
+                    color: ciclo.variacaoRealSaldo >= 0
+                        ? Colors.green
+                        : Colors.red,
+                  ),
                 ),
               ],
             ),
-            if (!usina.isGeradora) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.blue.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      "Total de Créditos Recebidos (Fatura):",
-                      style: TextStyle(fontSize: 11, color: Colors.blueGrey),
-                    ),
-                    Text(
-                      "${numero.format(ciclo.totalCreditosDisponiveisNoMes)} kWh",
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.blue.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      "Créditos no Ciclo$detalheBarra:",
                       style: const TextStyle(
                         fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.blue,
+                        color: Colors.blueGrey,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    "${numero.format(ciclo.totalCreditosDisponiveisNoMes)} kWh",
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.blue,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -621,6 +659,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
     return Column(
       children: [
         Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+        const SizedBox(height: 2),
         Text(
           value,
           style: TextStyle(
@@ -657,7 +696,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildBalancoLinhasCard(List<Map<String, dynamic>> dados) {
+  Widget _buildBalancoLinhasCard(List<MapaDinamico> dados) {
     return _buildBaseCard(
       titulo: usina.isGeradora ? "Balanço Energético" : "Histórico de Consumo",
       icone: Icons.analytics_outlined,
@@ -744,7 +783,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildFinanceiroCard(List<Map<String, dynamic>> dados) {
+  Widget _buildFinanceiroCard(List<MapaDinamico> dados) {
     return _buildBaseCard(
       titulo: "Custo Evitado (Economia Isolada)",
       icone: Icons.savings_outlined,
@@ -826,7 +865,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
     );
   }
 
-  double _getMaxVal(List<Map<String, dynamic>> dados, List<String> keys) {
+  double _getMaxVal(List<MapaDinamico> dados, List<String> keys) {
     double m = 0;
     for (var d in dados) {
       for (var k in keys) {
@@ -913,7 +952,7 @@ class AuditoriaIndividualScreen extends StatelessWidget {
 }
 
 class _DoubleLineChartPainter extends CustomPainter {
-  final List<Map<String, dynamic>> dados;
+  final List<MapaDinamico> dados;
   final Color colorGeracao;
   final Color colorConsumo;
 

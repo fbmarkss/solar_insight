@@ -1,13 +1,17 @@
 // Caminho: lib/utils/calculadora_energetica.dart
 // Descrição: Motor de cálculo energético ANEEL + Auditoria Fiscalizadora +
 //            Validade de Créditos em 60 meses + Inteligência Tarifária + Alertas.
-// Versão: V4.5 — REFINAMENTO DE UX NOS ALERTAS
-// - ATUALIZADO: Textos dos alertas agora são curtos, diretos e exibem o nome exato das Usinas.
+// Versão: V4.6 — PADRÃO DE LIGAÇÃO (30/50/100 kWh) + CRÉDITO UTILIZADO REAL + VARIAÇÃO DE SALDO
+// - ATUALIZADO: _obterCustoDisponibilidade agora lê usina.custoDisponibilidadeKwh (Mono/Bi/Tri).
+// - ADICIONADO: creditoUtilizadoNaFatura e variacaoRealSaldo em ProcessamentoCiclo.
+// - MANTIDO: Toda a lógica anterior de alertas, rateio, validade 60 meses e auditoria ANEEL.
 
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import '../models/usina.dart';
 import '../models/lancamento.dart';
+
+typedef MapaDinamico = Map<String, dynamic>;
 
 class ResumoMesOficial {
   final double geracaoTotal;
@@ -97,20 +101,22 @@ class ProcessamentoCiclo {
   final double injetadoNaRede;
   final double recebidoDeTerceiros;
   final double totalCreditoTeorico;
-  final List<Map<String, dynamic>> origensCreditoTeorico;
+  final List<MapaDinamico> origensCreditoTeorico;
   final double autoconsumo;
   final double consumoRealLocal;
   final double consumoAbativel;
   final double taxaMinimaRetida;
   final double totalCreditosDisponiveisNoMes;
+  final double creditoUtilizadoNaFatura;
   final double sobraFisicaDoMes;
+  final double variacaoRealSaldo;
   final double saldoAcumuladoExibicao;
   final bool isSaldoEstimado;
   final double tarifaAplicada;
   final double economiaAutoconsumo;
   final double economiaCompensada;
   final double economiaTotalReais;
-  final List<Map<String, dynamic>> alertas;
+  final List<MapaDinamico> alertas;
 
   ProcessamentoCiclo({
     required this.geracaoTotal,
@@ -124,7 +130,9 @@ class ProcessamentoCiclo {
     required this.consumoAbativel,
     required this.taxaMinimaRetida,
     required this.totalCreditosDisponiveisNoMes,
+    required this.creditoUtilizadoNaFatura,
     required this.sobraFisicaDoMes,
+    required this.variacaoRealSaldo,
     required this.saldoAcumuladoExibicao,
     required this.isSaldoEstimado,
     required this.tarifaAplicada,
@@ -149,10 +157,7 @@ class CalculadoraEnergetica {
   }
 
   static double _obterCustoDisponibilidade(Usina usina) {
-    String t = usina.tipo.toLowerCase();
-    if (t.contains('monof')) return 30.0;
-    if (t.contains('bif')) return 50.0;
-    return 100.0;
+    return usina.custoDisponibilidadeKwh;
   }
 
   static Iterable<BeneficiariaItem> _obterBeneficiariasVigentes(
@@ -201,31 +206,36 @@ class CalculadoraEnergetica {
   static double auditarAneelContraFatura(Usina usina, LancamentoMensal l) {
     if (l.saldoInformadoNaFatura == null) return 0.0;
 
-    double? saldoAnterior;
-    try {
-      final boxLanc = Hive.box<LancamentoMensal>('lancamentos');
-      final historico =
-          boxLanc.values
-              .where((lanc) => lanc.usinaId == usina.id && !lanc.isDeletado)
-              .toList()
-            ..sort((a, b) => a.dataReferencia.compareTo(b.dataReferencia));
+    double? saldoAnterior = l.saldoAnteriorFatura;
+    if (saldoAnterior == null || saldoAnterior <= 0) {
+      try {
+        final boxLanc = Hive.box<LancamentoMensal>('lancamentos');
+        final historico =
+            boxLanc.values
+                .where((lanc) => lanc.usinaId == usina.id && !lanc.isDeletado)
+                .toList()
+              ..sort((a, b) => a.dataReferencia.compareTo(b.dataReferencia));
 
-      final mesAtual = DateTime(l.dataReferencia.year, l.dataReferencia.month);
-
-      for (var i = historico.length - 1; i >= 0; i--) {
-        final lanc = historico[i];
-        final mesLanc = DateTime(
-          lanc.dataReferencia.year,
-          lanc.dataReferencia.month,
+        final mesAtual = DateTime(
+          l.dataReferencia.year,
+          l.dataReferencia.month,
         );
-        if (mesLanc.isBefore(mesAtual) &&
-            (lanc.saldoInformadoNaFatura ?? 0) > 0) {
-          saldoAnterior = lanc.saldoInformadoNaFatura;
-          break;
+
+        for (var i = historico.length - 1; i >= 0; i--) {
+          final lanc = historico[i];
+          final mesLanc = DateTime(
+            lanc.dataReferencia.year,
+            lanc.dataReferencia.month,
+          );
+          if (mesLanc.isBefore(mesAtual) &&
+              (lanc.saldoInformadoNaFatura ?? 0) > 0) {
+            saldoAnterior = lanc.saldoInformadoNaFatura;
+            break;
+          }
         }
+      } catch (e) {
+        debugPrint('[V4.6] Falha ao buscar saldo anterior: $e');
       }
-    } catch (e) {
-      debugPrint('[V4.5] Falha ao buscar saldo anterior: $e');
     }
 
     if (saldoAnterior == null || saldoAnterior <= 0) return 0.0;
@@ -279,7 +289,7 @@ class CalculadoraEnergetica {
 
         if (cota > cotaMaxima) cotaMaxima = cota;
       } catch (e) {
-        debugPrint('[V4.5] Erro ao calcular cota: $e');
+        debugPrint('[V4.6] Erro ao calcular cota: $e');
       }
     }
     return cotaMaxima;
@@ -290,11 +300,13 @@ class CalculadoraEnergetica {
     if (l.grupoTarifario == 'A' ||
         l.modalidadeTarifaria == 'VERDE' ||
         l.modalidadeTarifaria == 'AZUL') {
-      if ((l.tarifaTeForaPonta ?? 0) > 0)
+      if ((l.tarifaTeForaPonta ?? 0) > 0) {
         tarifa = l.tarifaTeForaPonta! + (l.tarifaTusdForaPonta ?? 0);
+      }
     } else {
-      if ((l.tarifaTeUnica ?? 0) > 0)
+      if ((l.tarifaTeUnica ?? 0) > 0) {
         tarifa = l.tarifaTeUnica! + (l.tarifaTusdUnica ?? 0);
+      }
     }
     if (tarifa <= 0) tarifa = l.tarifaKwh;
     return tarifa;
@@ -305,15 +317,21 @@ class CalculadoraEnergetica {
     LancamentoMensal l,
   ) {
     double tarifa = resolverTarifaAplicavel(l);
+    double custoDisp = _obterCustoDisponibilidade(usina);
     double autoconsumo = (l.geracaoTotalKwh - l.energiaInjetadaKwh).clamp(
       0.0,
       double.infinity,
     );
+    double consumoAbativel = l.energiaConsumidaRedeKwh > custoDisp
+        ? l.energiaConsumidaRedeKwh - custoDisp
+        : 0.0;
     double creditosTotaisDisponiveis =
-        l.energiaInjetadaKwh + (l.creditosRecebidosDeTerceiros ?? 0.0);
+        (l.saldoAnteriorFatura ?? 0.0) +
+        l.energiaInjetadaKwh +
+        (l.creditosRecebidosDeTerceiros ?? 0.0);
     double energiaCompensada = creditosTotaisDisponiveis.clamp(
       0.0,
-      l.energiaConsumidaRedeKwh,
+      consumoAbativel,
     );
 
     double economiaAutoconsumo = autoconsumo * tarifa;
@@ -376,7 +394,7 @@ class CalculadoraEnergetica {
           double excedenteMae = _calcularExcedenteParaRateio(mae, lancMae);
           recebidoTeorico += (excedenteMae * (vinculo.percentual / 100));
         } catch (e) {
-          debugPrint('[V4.5] Falha ao calcular crédito teórico: $e');
+          debugPrint('[V4.6] Falha ao calcular crédito teórico: $e');
         }
       }
       return recebidoLocal + recebidoTeorico;
@@ -388,10 +406,12 @@ class CalculadoraEnergetica {
     LancamentoMensal lancamento,
   ) {
     double taxaMin = _obterCustoDisponibilidade(usina);
-    double geracao = usina.isGeradora ? lancamento.geracaoTotalKwh : 0.0;
+    double geracao = (usina.isGeradora || lancamento.geracaoTotalKwh > 0)
+        ? lancamento.geracaoTotalKwh
+        : 0.0;
     double injetadoReal = lancamento.energiaInjetadaKwh;
 
-    double autoconsumo = usina.isGeradora
+    double autoconsumo = geracao > 0
         ? (geracao - injetadoReal).clamp(0.0, double.infinity)
         : 0.0;
     double consumoRedeTotal = _obterConsumoTotal(lancamento);
@@ -768,7 +788,7 @@ class CalculadoraEnergetica {
           (u) => u.id == vinculo.idUsinaFilha,
         );
       } catch (e) {
-        debugPrint('[V4.5] Usina filha não encontrada: $e');
+        debugPrint('[V4.6] Usina filha não encontrada: $e');
       }
       double custoDispFilha = usinaFilha != null
           ? _obterCustoDisponibilidade(usinaFilha)
@@ -823,15 +843,14 @@ class CalculadoraEnergetica {
     );
   }
 
-  static List<Map<String, dynamic>> gerarAlertasDeGestao(
+  static List<MapaDinamico> gerarAlertasDeGestao(
     Usina usina,
     LancamentoMensal? ultimo,
     double saldoCreditosGlobal,
   ) {
-    List<Map<String, dynamic>> alertas = [];
+    List<MapaDinamico> alertas = [];
     if (ultimo == null) return alertas;
 
-    // TODOS OS ALERTAS AGORA EXIBEM O NOME DA USINA E FORAM ENCURTADOS
     if ((ultimo.multaReativo ?? 0) > 0) {
       alertas.add({
         'tipo': 'fuga_dinheiro',
@@ -886,9 +905,10 @@ class CalculadoraEnergetica {
     final resumo = gerarResumoMesOficial(usina, ultimo);
     if (resumo.sobraFisicaDoMes < 0) {
       double deficit = resumo.sobraFisicaDoMes.abs();
-      double saldoDoMesAnterior = 0.0;
-      if (historico.length >= 2) {
-        saldoDoMesAnterior = historico[1].saldoInformadoNaFatura ?? 0.0;
+      double saldoDoMesAnterior = ultimo.saldoAnteriorFatura ?? 0.0;
+      if (saldoDoMesAnterior == 0.0 && historico.length >= 2) {
+        saldoDoMesAnterior =
+            historico[historico.length - 2].saldoInformadoNaFatura ?? 0.0;
       }
       if (saldoDoMesAnterior >= deficit) {
         alertas.add({
@@ -970,11 +990,12 @@ class CalculadoraEnergetica {
           if (enviadoPorEstaMae > 0) {
             totalTeorico += enviadoPorEstaMae;
             if (!nomesDasMaes.contains(mae.nome)) nomesDasMaes.add(mae.nome);
-            if (auditarAneelContraFatura(mae, lancMae) > 0)
+            if (auditarAneelContraFatura(mae, lancMae) > 0) {
               maeSofreuRoubo = true;
+            }
           }
         } catch (e) {
-          debugPrint('[V4.5] Falha ao auditar repasse: $e');
+          debugPrint('[V4.6] Falha ao auditar repasse: $e');
         }
       }
 
@@ -1004,12 +1025,13 @@ class CalculadoraEnergetica {
     return alertas;
   }
 
-  static Map<String, dynamic> calcularSaudeSistema(
+  static MapaDinamico calcularSaudeSistema(
     Usina usina,
     List<LancamentoMensal> lancamentos,
   ) {
-    if (!usina.isGeradora || lancamentos.isEmpty)
+    if (!usina.isGeradora || lancamentos.isEmpty) {
       return {'eficiencia': 100.0, 'anos': 0.0};
+    }
     double potenciaEfetivaInstalada = calcularPotenciaEfetiva(usina);
     final ordenados = List<LancamentoMensal>.from(lancamentos)
       ..sort((a, b) => a.dataReferencia.compareTo(b.dataReferencia));
@@ -1064,13 +1086,13 @@ class CalculadoraEnergetica {
       double excedente = _calcularExcedenteParaRateio(geradora, lancamentoMae);
       return excedente * (vinculo.percentual / 100);
     } catch (e) {
-      debugPrint('[V4.5] Falha ao obter crédito repassado: $e');
+      debugPrint('[V4.6] Falha ao obter crédito repassado: $e');
       return 0.0;
     }
   }
 
-  static List<Map<String, dynamic>> gerarAlertaDeOtimizacaoDeRateio() {
-    List<Map<String, dynamic>> alertasGerais = [];
+  static List<MapaDinamico> gerarAlertaDeOtimizacaoDeRateio() {
+    List<MapaDinamico> alertasGerais = [];
     final boxUsinas = Hive.box<Usina>('usinas');
     final boxLancamentos = Hive.box<LancamentoMensal>('lancamentos');
     final todasUsinas = boxUsinas.values
@@ -1126,7 +1148,7 @@ class CalculadoraEnergetica {
   }
 
   // ===========================================================================
-  // MÉTODOS NOVOS (MOTOR CENTRALIZADO PARA REFACTORING DAS TELAS)
+  // MOTOR CENTRALIZADO PARA AS TELAS
   // ===========================================================================
 
   static ProcessamentoCiclo analisarCiclo(
@@ -1136,13 +1158,15 @@ class CalculadoraEnergetica {
   }) {
     double tarifa = resolverTarifaAplicavel(atual);
     double taxaMin = _obterCustoDisponibilidade(usina);
-    double geracao = usina.isGeradora ? atual.geracaoTotalKwh : 0.0;
+    double geracao = (usina.isGeradora || atual.geracaoTotalKwh > 0)
+        ? atual.geracaoTotalKwh
+        : 0.0;
     double injetadoReal = atual.energiaInjetadaKwh;
     double consumoRedeTotal = _obterConsumoTotal(atual);
     double recebidoTerceiros = atual.creditosRecebidosDeTerceiros ?? 0.0;
 
     double totalTeoricoCalc = 0.0;
-    List<Map<String, dynamic>> origensTeoricas = [];
+    List<MapaDinamico> origensTeoricas = [];
 
     if (!usina.isGeradora) {
       final boxUsinas = Hive.box<Usina>('usinas');
@@ -1190,7 +1214,7 @@ class CalculadoraEnergetica {
       }
     }
 
-    double autoconsumo = usina.isGeradora
+    double autoconsumo = geracao > 0
         ? (geracao - injetadoReal).clamp(0.0, double.infinity)
         : 0.0;
     double consumoRealLocal = autoconsumo + consumoRedeTotal;
@@ -1217,8 +1241,23 @@ class CalculadoraEnergetica {
         totalCreditosDisponiveisNoMes - enviadoParaFilhas;
     double sobraFisicaDoMes = creditoLiquidoLocal - consumoAbativel;
 
+    double saldoAnteriorRef =
+        atual.saldoAnteriorFatura ?? anterior?.saldoInformadoNaFatura ?? 0.0;
+
+    double estoqueTotalParaAbate = saldoAnteriorRef + creditoLiquidoLocal;
+    double creditoUtilizadoNaFatura = estoqueTotalParaAbate > consumoAbativel
+        ? consumoAbativel
+        : estoqueTotalParaAbate.clamp(0.0, double.infinity);
+
+    double variacaoRealSaldo = sobraFisicaDoMes;
+    if (atual.saldoInformadoNaFatura != null &&
+        anterior?.saldoInformadoNaFatura != null) {
+      variacaoRealSaldo =
+          atual.saldoInformadoNaFatura! - anterior!.saldoInformadoNaFatura!;
+    }
+
     double economiaAutoconsumo = autoconsumo * tarifa;
-    double energiaCompensada = creditoLiquidoLocal.clamp(0.0, consumoAbativel);
+    double energiaCompensada = creditoUtilizadoNaFatura;
     double economiaCompensada =
         energiaCompensada * (tarifa * _kFatorRendimentoGD2);
     double economiaTotal = economiaAutoconsumo + economiaCompensada;
@@ -1226,18 +1265,18 @@ class CalculadoraEnergetica {
     double saldoExibicao = atual.saldoInformadoNaFatura ?? 0.0;
     bool isEstimado = false;
 
-    if (saldoExibicao == 0.0 &&
-        anterior != null &&
-        anterior.saldoInformadoNaFatura != null) {
-      saldoExibicao = (anterior.saldoInformadoNaFatura! + sobraFisicaDoMes)
-          .clamp(0.0, double.infinity);
+    if (saldoExibicao == 0.0 && saldoAnteriorRef > 0) {
+      saldoExibicao = (saldoAnteriorRef + sobraFisicaDoMes).clamp(
+        0.0,
+        double.infinity,
+      );
       isEstimado = true;
     } else if (saldoExibicao == 0.0) {
       saldoExibicao = sobraFisicaDoMes > 0 ? sobraFisicaDoMes : 0.0;
       isEstimado = true;
     }
 
-    List<Map<String, dynamic>> listaAlertas = _gerarAlertasInternos(
+    List<MapaDinamico> listaAlertas = _gerarAlertasInternos(
       usina,
       atual,
       anterior,
@@ -1259,7 +1298,9 @@ class CalculadoraEnergetica {
       consumoAbativel: consumoAbativel,
       taxaMinimaRetida: taxaMinimaRetida,
       totalCreditosDisponiveisNoMes: totalCreditosDisponiveisNoMes,
+      creditoUtilizadoNaFatura: creditoUtilizadoNaFatura,
       sobraFisicaDoMes: sobraFisicaDoMes,
+      variacaoRealSaldo: variacaoRealSaldo,
       saldoAcumuladoExibicao: saldoExibicao,
       isSaldoEstimado: isEstimado,
       tarifaAplicada: tarifa,
@@ -1270,16 +1311,16 @@ class CalculadoraEnergetica {
     );
   }
 
-  static List<Map<String, dynamic>> _gerarAlertasInternos(
+  static List<MapaDinamico> _gerarAlertasInternos(
     Usina usina,
     LancamentoMensal atual,
     LancamentoMensal? anterior,
     double sobraFisicaDoMes,
     double recebidoTerceiros,
     double totalTeorico,
-    List<Map<String, dynamic>> origensTeoricas,
+    List<MapaDinamico> origensTeoricas,
   ) {
-    List<Map<String, dynamic>> alertas = [];
+    List<MapaDinamico> alertas = [];
 
     if ((atual.multaReativo ?? 0) > 0) {
       alertas.add({
@@ -1307,7 +1348,8 @@ class CalculadoraEnergetica {
 
     if (sobraFisicaDoMes < 0) {
       double deficit = sobraFisicaDoMes.abs();
-      double saldoMesAnterior = anterior?.saldoInformadoNaFatura ?? 0.0;
+      double saldoMesAnterior =
+          atual.saldoAnteriorFatura ?? anterior?.saldoInformadoNaFatura ?? 0.0;
 
       if (saldoMesAnterior >= deficit) {
         alertas.add({

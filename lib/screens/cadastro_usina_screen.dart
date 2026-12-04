@@ -1,10 +1,5 @@
 // Caminho: lib/screens/cadastro_usina_screen.dart
-// Descrição: Tela de Cadastro com Bloqueios Inteligentes (Freemium) e Regras para Funcionários/Admin.
-//
-// ALTERAÇÕES DESTA VERSÃO:
-//   1. Adição do `_novaUcController` para gerenciar a nova máscara de exibição da concessionária.
-//   2. Adição do parâmetro `isObrigatorio` no `_buildStylishField` para permitir campos opcionais.
-//   3. O campo "Novo Código UC" fica permanentemente editável, mesmo com o histórico trancado.
+// Descrição: Tela de Cadastro com Bloqueios Inteligentes, Nova UC e Padrão de Ligação (Mono/Bi/Tri).
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -38,10 +33,8 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
 
   final _nomeController = TextEditingController();
   final _ucController = TextEditingController();
-  // ✅ NOVO: Controlador para o código alternativo da concessionária
   final _novaUcController = TextEditingController();
 
-  // ATUALIZAÇÃO: Neoenergia Coelba adicionada à lista de concessionárias suportadas.
   final List<String> _opcoesConcessionaria = [
     'Santa Maria',
     'EDP',
@@ -50,6 +43,7 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
   ];
   String _concessionaria = 'Santa Maria';
   String _tipoSelecionado = tipoGeradora;
+  String _tipoLigacaoSelecionado = ligacaoTrifasica; // ★ NOVO
 
   // Listas de Equipamentos
   List<InversorItem> _listaInversores = [];
@@ -61,7 +55,6 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
   bool _isAdmin = false;
   String _currentUid = '';
 
-  // Variáveis para Contagem de Limites
   int _totalGeradorasAtuais = 0;
   int _totalBeneficiariasAtuais = 0;
 
@@ -91,19 +84,18 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
       final usina = widget.usinaParaEditar!;
       _nomeController.text = usina.nome;
       _ucController.text = usina.id;
-      // ✅ NOVO: Carrega o dado existente, se houver
       _novaUcController.text = usina.novaUcConcessionaria ?? '';
       _concessionaria = _opcoesConcessionaria.contains(usina.concessionaria)
           ? usina.concessionaria
           : 'Outra';
       _tipoSelecionado = usina.tipo;
+      _tipoLigacaoSelecionado = usina.tipoLigacao; // ★ Carrega padrão salvo
       _listaInversores = List.from(usina.inversores);
       _listaPaineis = List.from(usina.paineis);
       _listaInvestimentos = List.from(usina.investimentos);
       _listaBeneficiarias = List.from(usina.beneficiarias);
       _verificarHistorico(usina.id);
     } else {
-      // Lógica Inteligente para Novo Cadastro:
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final subProvider = Provider.of<SubscriptionProvider>(
           context,
@@ -174,7 +166,6 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
     final String currentUid = user?.uid ?? 'offline_user';
     final DateTime agora = DateTime.now();
 
-    // Limpa a nova UC se for submetida vazia
     final String? novaUcParsed = _novaUcController.text.trim().isEmpty
         ? null
         : _novaUcController.text.trim();
@@ -207,9 +198,10 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
       var usina = widget.usinaParaEditar!;
       usina.nome = _nomeController.text;
       usina.id = _ucController.text;
-      usina.novaUcConcessionaria = novaUcParsed; // ✅ NOVO: Atualiza o campo
+      usina.novaUcConcessionaria = novaUcParsed;
       usina.concessionaria = _concessionaria;
       usina.tipo = _tipoSelecionado;
+      usina.tipoLigacao = _tipoLigacaoSelecionado; // ★ Atualiza o campo
       usina.inversores = List.from(_listaInversores);
       usina.paineis = List.from(_listaPaineis);
       usina.investimentos = List.from(_listaInvestimentos);
@@ -223,9 +215,10 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
       final novaUsina = Usina(
         id: _ucController.text,
         nome: _nomeController.text,
-        novaUcConcessionaria: novaUcParsed, // ✅ NOVO: Salva na criação
+        novaUcConcessionaria: novaUcParsed,
         concessionaria: _concessionaria,
         tipo: _tipoSelecionado,
+        tipoLigacao: _tipoLigacaoSelecionado, // ★ Salva na criação
         ativa: true,
         inversores: _listaInversores,
         paineis: _listaPaineis,
@@ -300,7 +293,7 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
             const SizedBox(height: 24),
             ElevatedButton(
               onPressed: () {
-                Navigator.pop(context); // Fecha o modal
+                Navigator.pop(context);
                 _temHistoricoFinanceiro
                     ? _executarArquivamento()
                     : _executarExclusaoTotal();
@@ -960,6 +953,10 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
             const SizedBox(height: 16),
             _buildConcessionariaDropdown(),
             const SizedBox(height: 16),
+
+            // ★ NOVO SELETOR DE PADRÃO DE LIGAÇÃO (Sempre editável)
+            _buildTipoLigacaoDropdown(),
+
             _buildStylishField(
               controller: _ucController,
               label: 'Nº da UC Original (Código)',
@@ -969,7 +966,6 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
               isReadOnly: _temHistoricoFinanceiro,
             ),
 
-            // ✅ NOVO CAMPO: Opcional e permanentemente livre
             _buildStylishField(
               controller: _novaUcController,
               label: 'Novo Código UC (Opcional)',
@@ -977,7 +973,7 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
               icon: Icons.pin_outlined,
               isNumber: true,
               isReadOnly: false,
-              isObrigatorio: false, // Não tranca o formulário
+              isObrigatorio: false,
             ),
 
             if (isGeradora) ...[
@@ -1036,6 +1032,52 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
       ),
     );
   }
+
+  // ★ WIDGET NOVO: SELETOR DE LIGAÇÃO (MONOFÁSICO / BIFÁSICO / TRIFÁSICO)
+  Widget _buildTipoLigacaoDropdown() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.blueGrey.withValues(alpha: 0.08),
+          blurRadius: 15,
+          offset: const Offset(0, 5),
+        ),
+      ],
+    ),
+    child: DropdownButtonFormField<String>(
+      initialValue: _tipoLigacaoSelecionado,
+      items: const [
+        DropdownMenuItem(
+          value: ligacaoMonofasica,
+          child: Text('Monofásico (Taxa mínima: 30 kWh)'),
+        ),
+        DropdownMenuItem(
+          value: ligacaoBifasica,
+          child: Text('Bifásico (Taxa mínima: 50 kWh)'),
+        ),
+        DropdownMenuItem(
+          value: ligacaoTrifasica,
+          child: Text('Trifásico (Taxa mínima: 100 kWh)'),
+        ),
+      ],
+      onChanged: (val) {
+        if (val != null) {
+          setState(() => _tipoLigacaoSelecionado = val);
+        }
+      },
+      decoration: const InputDecoration(
+        prefixIcon: Icon(
+          Icons.electric_meter_outlined,
+          color: Colors.deepOrange,
+        ),
+        border: InputBorder.none,
+        labelText: 'Padrão de Ligação (Custo de Disponibilidade)',
+      ),
+    ),
+  );
 
   // --- WIDGETS AUXILIARES DA CALCULADORA ---
   Widget _buildResumoCalculadora() {
@@ -1575,7 +1617,6 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
   Widget _buildDialogTitle(String title, IconData icon) => Stack(
     alignment: Alignment.center,
     children: [
-      // O título e o ícone continuam perfeitamente centralizados
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -1590,7 +1631,6 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
           ),
         ],
       ),
-      // O botão "X" fica ancorado no lado direito da linha
       Positioned(
         right: 0,
         child: Builder(
@@ -1620,7 +1660,6 @@ class _CadastroUsinaScreenState extends State<CadastroUsinaScreen> {
     ],
   );
 
-  // ✅ NOVO: Parâmetro isObrigatorio adicionado (padrão true para não afetar os outros campos)
   Widget _buildStylishField({
     required TextEditingController controller,
     required String label,

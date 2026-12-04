@@ -589,10 +589,12 @@ class _UsinaDetalhesScreenState extends State<UsinaDetalhesScreen> {
 
   Widget _buildPerfilConsumoCard(Usina usina, double mediaConsumo) {
     String taxaMinima = "100 kWh (Trifásico)";
-    if (usina.tipo.toLowerCase().contains('monof'))
+    if (usina.tipo.toLowerCase().contains('monof')) {
       taxaMinima = "30 kWh (Monofásico)";
-    if (usina.tipo.toLowerCase().contains('bif'))
+    }
+    if (usina.tipo.toLowerCase().contains('bif')) {
       taxaMinima = "50 kWh (Bifásico)";
+    }
 
     List<Map<String, dynamic>> usinasMaes = [];
     final boxUsinas = Hive.box<Usina>('usinas');
@@ -981,8 +983,9 @@ class _UsinaDetalhesScreenState extends State<UsinaDetalhesScreen> {
                     ultimoLancamento,
                     b.idUsinaFilha,
                   );
-              if (enviadoParaEsta == 0 && b.percentual > 0)
+              if (enviadoParaEsta == 0 && b.percentual > 0) {
                 return const SizedBox.shrink();
+              }
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),

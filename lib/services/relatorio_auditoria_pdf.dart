@@ -1,8 +1,8 @@
 // Caminho: lib/services/relatorio_auditoria_pdf.dart
 // Descrição: Relatório PDF de Auditoria com gráficos e tabela detalhada (Alinhado à Arquitetura DTO).
-// Versão: V4.0
-// - ATUALIZADO: Processamento de dados do gráfico e da tabela via CalculadoraEnergetica.analisarCiclo.
-// - GARANTIA: Economia e balanço energético impressos idênticos aos exibidos nas telas do app.
+// Versão: V4.1
+// - ATUALIZADO: Tabela mensal exibe variacaoRealSaldo (alinhado à AuditoriaIndividualScreen).
+// - ADICIONADO: Exibição do Padrão de Ligação (Mono/Bi/Tri) nos Dados da Unidade.
 
 import 'dart:typed_data';
 
@@ -56,13 +56,12 @@ class RelatorioAuditoriaPdf {
     // ===================================================================
     // PROCESSAMENTO DE DADOS PARA O GRÁFICO PDF (Até 12 Meses) — VIA DTO
     // ===================================================================
-    Map<String, Map<String, dynamic>> dadosMensais = {};
+    Map<String, MapaDinamico> dadosMensais = {};
 
     for (int i = 0; i < lancsOrdenados.length; i++) {
       var l = lancsOrdenados[i];
       var anterior = (i > 0) ? lancsOrdenados[i - 1] : null;
 
-      // Pede o laudo centralizado ao motor
       ProcessamentoCiclo ciclo = CalculadoraEnergetica.analisarCiclo(
         usina,
         l,
@@ -93,7 +92,7 @@ class RelatorioAuditoriaPdf {
           (dadosMensais[key]!['custoProjetado'] as double) + custoProjetado;
     }
 
-    List<Map<String, dynamic>> graficoOrdenado = dadosMensais.values.toList();
+    List<MapaDinamico> graficoOrdenado = dadosMensais.values.toList();
     if (graficoOrdenado.length > 12) {
       graficoOrdenado = graficoOrdenado.sublist(graficoOrdenado.length - 12);
     }
@@ -107,7 +106,6 @@ class RelatorioAuditoriaPdf {
     }
     if (maxValGrafico == 0) maxValGrafico = 1;
 
-    // Lógica da Nova UC para o cabeçalho do PDF
     bool temNovaUc =
         usina.novaUcConcessionaria != null &&
         usina.novaUcConcessionaria!.trim().isNotEmpty;
@@ -115,12 +113,17 @@ class RelatorioAuditoriaPdf {
         ? '${usina.novaUcConcessionaria} (Código anterior UC: ${usina.id})'
         : usina.id;
 
+    String textoLigacao = usina.tipoLigacao == ligacaoMonofasica
+        ? 'Monofásico (30 kWh)'
+        : (usina.tipoLigacao == ligacaoBifasica
+              ? 'Bifásico (50 kWh)'
+              : 'Trifásico (100 kWh)');
+
     // 3. Monta a página do PDF
     pdf.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(32),
-        // --- CABEÇALHO REPETIDO EM TODAS AS PÁGINAS ---
         header: (pw.Context context) {
           return pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -170,7 +173,6 @@ class RelatorioAuditoriaPdf {
             ],
           );
         },
-        // --- CORPO DO RELATÓRIO ---
         build: (pw.Context context) {
           return [
             pw.Text(
@@ -199,6 +201,7 @@ class RelatorioAuditoriaPdf {
                         style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
                       ),
                       pw.Text('Código UC: $textoUcDisplay'),
+                      pw.Text('Ligação: $textoLigacao'),
                     ],
                   ),
                   pw.Column(
@@ -294,7 +297,6 @@ class RelatorioAuditoriaPdf {
                 ),
                 child: pw.Column(
                   children: [
-                    // Legenda
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.center,
                       children: [
@@ -328,7 +330,6 @@ class RelatorioAuditoriaPdf {
                       ],
                     ),
                     pw.SizedBox(height: 16),
-                    // Gráfico de Barras
                     pw.SizedBox(
                       height: 130,
                       child: pw.Row(
@@ -352,7 +353,7 @@ class RelatorioAuditoriaPdf {
                                   NumberFormat.compact().format(
                                     d['custoProjetado'],
                                   ),
-                                  style: pw.TextStyle(
+                                  style: const pw.TextStyle(
                                     fontSize: 7,
                                     color: PdfColors.grey500,
                                   ),
@@ -414,10 +415,10 @@ class RelatorioAuditoriaPdf {
             pw.TableHelper.fromTextArray(
               headers: [
                 'Mês/Ano',
-                'Energia Total\n(kWh)',
+                'Créditos Ciclo\n(kWh)',
                 'Consumiu\n(kWh)',
                 'Fatura',
-                'Sobrou/Faltou\n(kWh)',
+                'Variação Saldo\n(kWh)',
                 'Status Auditoria',
               ],
               headerStyle: pw.TextStyle(
@@ -435,7 +436,6 @@ class RelatorioAuditoriaPdf {
                 final idx = lancsOrdenados.indexOf(l);
                 final anterior = idx > 0 ? lancsOrdenados[idx - 1] : null;
 
-                // Pega os dados centralizados do motor DTO
                 ProcessamentoCiclo ciclo = CalculadoraEnergetica.analisarCiclo(
                   usina,
                   l,
@@ -471,7 +471,7 @@ class RelatorioAuditoriaPdf {
                   numero.format(energiaTotal),
                   numero.format(ciclo.consumoRealLocal),
                   moeda.format(l.valorFaturaR),
-                  '${ciclo.sobraFisicaDoMes >= 0 ? "+" : ""}${numero.format(ciclo.sobraFisicaDoMes)}',
+                  '${ciclo.variacaoRealSaldo > 0 ? "+" : ""}${numero.format(ciclo.variacaoRealSaldo)}',
                   statusTexto,
                 ];
               }).toList(),

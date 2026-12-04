@@ -1,10 +1,7 @@
 // Caminho: lib/services/sincronizacao_service.dart
 // Status: 100% COMPLETO | Motor Reativo, Tradutor Blindado, Garbage Collector Agressivo.
-// Versão: V3.1
-// - ADICIONADO: saldoAnteriorFatura e creditosRecebidosDeTerceiros em _lancamentoToMap
-// - ADICIONADO: saldoAnteriorFatura e creditosRecebidosDeTerceiros em _mapToLancamento
-// - ADICIONADO: saldoAnteriorFatura e creditosRecebidosDeTerceiros em _atualizarLancamentoComMap
-// - Campos novos são lidos com tolerância (documentos antigos não quebram)
+// Versão: V3.2
+// - ADICIONADO: tipoLigacao em _usinaToMap, _mapToUsina e _atualizarUsinaComMap
 
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -156,9 +153,6 @@ class SincronizacaoService {
 
     debugPrint('--- 🔄 [SYNC] INICIANDO PROCESSO ---');
 
-    // =========================================================================
-    // ⚡ OTIMIZAÇÃO: LEITURA ULTRA-RÁPIDA DO CACHE LOCAL (Sem travar na Nuvem)
-    // =========================================================================
     bool empresaPro = false;
     String empresaId = user.uid;
     bool isAdmin = false;
@@ -191,9 +185,6 @@ class SincronizacaoService {
       );
     }
 
-    // =========================================================================
-    // 🛡️ GUARDA DE PLANO: sync só no PRO (com 2 exceções de migração)
-    // =========================================================================
     final bool janelaMigracaoAtiva = await _isJanelaMigracaoAtiva();
     final bool migracaoPosUpgradeAtiva = await _isMigracaoPosUpgradeAtiva();
 
@@ -219,7 +210,6 @@ class SincronizacaoService {
       int lancamentosUp = 0;
       int lancamentosDown = 0;
 
-      // Fluxo Híbrido: se fez upgrade, sobe tudo antes para não esmagar.
       if (migracaoPosUpgradeAtiva) {
         debugPrint(
           '🚀 [SYNC] MODO MIGRAÇÃO: upload forçado antes do download.',
@@ -271,7 +261,6 @@ class SincronizacaoService {
     }
   }
 
-  // --- HELPER DE FALLBACK PARA QUANDO O CACHE FALHA ---
   Future<void> _buscarPermissoesFirestore(
     User user,
     Function(bool) setEmpresaPro,
@@ -599,6 +588,7 @@ class SincronizacaoService {
       'uc': u.id,
       'concessionaria': u.concessionaria,
       'tipo': u.tipo,
+      'tipoLigacao': u.tipoLigacao, // ★ V3.2 — Novo campo sincronizado
       'ativa': u.ativa,
       'tenantId': empresaId,
       'isDeletado': u.isDeletado,
@@ -651,6 +641,7 @@ class SincronizacaoService {
       nome: map['nome'] ?? '',
       concessionaria: map['concessionaria'] ?? '',
       tipo: map['tipo'] ?? '',
+      tipoLigacao: map['tipoLigacao'] as String? ?? ligacaoTrifasica, // ★ V3.2
       ativa: map['ativa'] ?? true,
       idRemoto: idRemoto,
       tenantId: map['tenantId'],
@@ -709,6 +700,9 @@ class SincronizacaoService {
     u.ativa = m['ativa'] ?? u.ativa;
     u.isDeletado = m['isDeletado'] ?? false;
     u.tipo = m['tipo'] ?? u.tipo;
+    if (m['tipoLigacao'] != null) {
+      u.tipoLigacao = m['tipoLigacao'] as String; // ★ V3.2
+    }
     u.novaUcConcessionaria = m['novaUcConcessionaria'] as String?;
 
     final usinaAtualizada = _mapToUsina(m, u.idRemoto!);
@@ -737,10 +731,8 @@ class SincronizacaoService {
       'editadoPor': l.editadoPor,
       'ultimaAtualizacao': FieldValue.serverTimestamp(),
       'saldoInformadoNaFatura': l.saldoInformadoNaFatura,
-      // ★ V3.1 — Campos que estavam faltando (bug de perda de dado em nuvem)
       'creditosRecebidosDeTerceiros': l.creditosRecebidosDeTerceiros,
       'saldoAnteriorFatura': l.saldoAnteriorFatura,
-      // Campos IA (já existiam)
       'grupoTarifario': l.grupoTarifario,
       'modalidadeTarifaria': l.modalidadeTarifaria,
       'consumoPonta': l.consumoPonta,
@@ -784,12 +776,9 @@ class SincronizacaoService {
       criadoPor: map['criadoPor'],
       saldoInformadoNaFatura: (map['saldoInformadoNaFatura'] as num?)
           ?.toDouble(),
-      // ★ V3.1 — Campos que estavam faltando (bug de perda de dado em nuvem)
-      // Leitura TOLERANTE: documentos antigos sem esses campos retornam null
       creditosRecebidosDeTerceiros:
           (map['creditosRecebidosDeTerceiros'] as num?)?.toDouble(),
       saldoAnteriorFatura: (map['saldoAnteriorFatura'] as num?)?.toDouble(),
-      // Campos IA (já existiam)
       grupoTarifario: map['grupoTarifario'],
       modalidadeTarifaria: map['modalidadeTarifaria'],
       consumoPonta: (map['consumoPonta'] as num?)?.toDouble(),
@@ -824,16 +813,12 @@ class SincronizacaoService {
     l.isDeletado = lNuvem.isDeletado;
     l.ultimaModificacao = lNuvem.ultimaModificacao;
     l.saldoInformadoNaFatura = lNuvem.saldoInformadoNaFatura;
-    // ★ V3.1 — Sincroniza os 2 campos que faltavam
-    // Regra de segurança: só sobrescreve local se a nuvem tiver valor (evita
-    // que um documento antigo, sem o campo, apague o dado local).
     if (lNuvem.creditosRecebidosDeTerceiros != null) {
       l.creditosRecebidosDeTerceiros = lNuvem.creditosRecebidosDeTerceiros;
     }
     if (lNuvem.saldoAnteriorFatura != null) {
       l.saldoAnteriorFatura = lNuvem.saldoAnteriorFatura;
     }
-    // Campos IA
     l.grupoTarifario = lNuvem.grupoTarifario;
     l.modalidadeTarifaria = lNuvem.modalidadeTarifaria;
     l.consumoPonta = lNuvem.consumoPonta;

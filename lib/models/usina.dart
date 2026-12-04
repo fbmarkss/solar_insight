@@ -1,15 +1,20 @@
 // Caminho: lib/models/usina.dart
-// Descrição: Modelo de dados da Usina (Atualizado para Multi-tenancy, Autoria, Histórico de Rateio e Nova UC Informativa).
+// Descrição: Modelo de dados da Usina (Atualizado com Tipo de Ligação: Monofásico, Bifásico, Trifásico).
 
 import 'package:hive/hive.dart';
 
-// Constantes de Tipo
+// Constantes de Tipo de Unidade
 const String tipoGeradora = 'GERADORA';
 const String tipoBeneficiaria = 'BENEFICIARIA';
 
+// Constantes de Tipo de Ligação (Custo de Disponibilidade ANEEL)
+const String ligacaoMonofasica = 'MONOFASICO'; // 30 kWh
+const String ligacaoBifasica = 'BIFASICO'; // 50 kWh
+const String ligacaoTrifasica = 'TRIFASICO'; // 100 kWh
+
 @HiveType(typeId: 0)
 class Usina extends HiveObject {
-  // --- CAMPOS FUNCIONAIS (USADOS HOJE) ---
+  // --- CAMPOS FUNCIONAIS ---
   @HiveField(0)
   String id; // UUID Local (Chave Primária Imutável)
 
@@ -39,32 +44,30 @@ class Usina extends HiveObject {
 
   // --- CAMPOS ESTRUTURAIS ---
 
-  // 1. IDENTIDADE NA NUVEM
   @HiveField(9)
-  String? idRemoto; // ID do documento no Firebase.
+  String? idRemoto;
 
-  // 2. MULTI-TENANCY (EMPRESA)
   @HiveField(10)
-  String? tenantId; // ID da Empresa (Todos com mesmo tenantId veem os dados).
+  String? tenantId;
 
-  // 3. COMPARTILHAMENTO
   @HiveField(11)
   List<String>? compartilhadoCom;
 
-  // 4. SINCRONIZAÇÃO
   @HiveField(12)
   DateTime? ultimaSincronizacao;
 
   @HiveField(13)
   bool isDeletado;
 
-  // 5. AUTORIA
   @HiveField(14)
-  String? criadoPor; // ID do Usuário que criou (Para permissão de exclusão).
+  String? criadoPor;
 
-  // 6. IDENTIFICAÇÃO VISUAL (NOVO)
   @HiveField(15)
-  String? novaUcConcessionaria; // Código atualizado pela concessionária (Apenas para exibição)
+  String? novaUcConcessionaria;
+
+  // 7. PADRÃO DE LIGAÇÃO (NOVO - Índice 16)
+  @HiveField(16)
+  String tipoLigacao;
 
   Usina({
     required this.id,
@@ -76,19 +79,26 @@ class Usina extends HiveObject {
     this.paineis = const [],
     this.investimentos = const [],
     this.beneficiarias = const [],
-    // Defaults para o futuro
     this.idRemoto,
     this.tenantId,
     this.compartilhadoCom,
     this.ultimaSincronizacao,
     this.isDeletado = false,
     this.criadoPor,
-    this.novaUcConcessionaria, // NOVO
+    this.novaUcConcessionaria,
+    this.tipoLigacao =
+        ligacaoTrifasica, // Padrão seguro para retrocompatibilidade
   });
 
   // --- GETTERS AUXILIARES ---
   bool get isGeradora => tipo == tipoGeradora;
   bool get isBeneficiaria => tipo == tipoBeneficiaria;
+
+  double get custoDisponibilidadeKwh {
+    if (tipoLigacao == ligacaoMonofasica) return 30.0;
+    if (tipoLigacao == ligacaoBifasica) return 50.0;
+    return 100.0;
+  }
 
   double get potenciaTotalInversoresKw => inversores.fold(
     0,
@@ -103,9 +113,10 @@ class Usina extends HiveObject {
   double get totalInvestido =>
       investimentos.fold(0, (sum, item) => sum + item.valor);
 
-  // --- GETTER PARA O USINA CARD ---
   String get resumoEquipamentos {
-    if (isBeneficiaria) return "Unidade Beneficiária";
+    if (isBeneficiaria && inversores.isEmpty && paineis.isEmpty) {
+      return "Unidade Beneficiária";
+    }
     if (inversores.isEmpty && paineis.isEmpty) return "Sem equipamentos";
 
     String textoInv = "";
@@ -187,7 +198,6 @@ class BeneficiariaItem extends HiveObject {
   @HiveField(2)
   double percentual;
 
-  // --- NOVOS CAMPOS: HISTÓRICO DE VIGÊNCIA ---
   @HiveField(3)
   DateTime dataInicio;
 
@@ -198,8 +208,8 @@ class BeneficiariaItem extends HiveObject {
     required this.nome,
     required this.idUsinaFilha,
     required this.percentual,
-    required this.dataInicio, // Agora é obrigatório
-    this.dataFim, // Nulo = Vigente atual
+    required this.dataInicio,
+    this.dataFim,
   });
 }
 
@@ -225,7 +235,6 @@ class UsinaAdapter extends TypeAdapter<Usina> {
       paineis: (fields[6] as List).cast<PainelItem>(),
       investimentos: (fields[7] as List).cast<InvestimentoItem>(),
       beneficiarias: (fields[8] as List).cast<BeneficiariaItem>(),
-      // Leitura segura dos campos opcionais
       idRemoto: fields.containsKey(9) ? fields[9] as String? : null,
       tenantId: fields.containsKey(10) ? fields[10] as String? : null,
       compartilhadoCom: fields.containsKey(11)
@@ -238,14 +247,17 @@ class UsinaAdapter extends TypeAdapter<Usina> {
       criadoPor: fields.containsKey(14) ? fields[14] as String? : null,
       novaUcConcessionaria: fields.containsKey(15)
           ? fields[15] as String?
-          : null, // NOVO
+          : null,
+      tipoLigacao: fields.containsKey(16)
+          ? (fields[16] as String? ?? ligacaoTrifasica)
+          : ligacaoTrifasica,
     );
   }
 
   @override
   void write(BinaryWriter writer, Usina obj) {
     writer
-      ..writeByte(16) // Aumentado para 16 campos
+      ..writeByte(17) // Aumentado de 16 para 17 campos
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -276,8 +288,10 @@ class UsinaAdapter extends TypeAdapter<Usina> {
       ..write(obj.isDeletado)
       ..writeByte(14)
       ..write(obj.criadoPor)
-      ..writeByte(15) // NOVO
-      ..write(obj.novaUcConcessionaria);
+      ..writeByte(15)
+      ..write(obj.novaUcConcessionaria)
+      ..writeByte(16)
+      ..write(obj.tipoLigacao);
   }
 
   @override
